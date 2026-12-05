@@ -333,6 +333,7 @@ function OnLogin(socket) {
 	socket.on("ChatRoomCharacterUpdate", function(data) { ChatRoomCharacterUpdate(data, socket); });
 	socket.on("ChatRoomCharacterExpressionUpdate", function(data) { ChatRoomCharacterExpressionUpdate(data, socket); });
 	socket.on("ChatRoomCharacterMapDataUpdate", function(data) { ChatRoomCharacterMapDataUpdate(data, socket); });
+	socket.on("ChatRoomMapUpdate", function(data) { ChatRoomMapUpdate(data, socket); });
 	socket.on("ChatRoomCharacterPoseUpdate", function(data) { ChatRoomCharacterPoseUpdate(data, socket); });
 	socket.on("ChatRoomCharacterArousalUpdate", function(data) { ChatRoomCharacterArousalUpdate(data, socket); });
 	socket.on("ChatRoomCharacterItemUpdate", function(data) { ChatRoomCharacterItemUpdate(data, socket); });
@@ -1891,6 +1892,125 @@ function ChatRoomCharacterMapDataUpdate(data, socket) {
 			socket.to("chatroom-" + Acc.ChatRoom.ID).emit("ChatRoomSyncMapData", { MemberNumber: Acc.MemberNumber, MapData: data });
 		}
 	}
+}
+
+/** Room map is 40×40; matches client {@link ChatRoomMapMaxLength}. */
+const ChatRoomMapSize = 1600;
+/** Empty tile/object char code; matches client {@link ChatRoomMapViewObjectStartID}. */
+const ChatRoomMapEmptyId = 100;
+/** Above this many cells, clients should send a full {@link ServerChatRoomMapUpdateRequest.MapData} replace. */
+const ChatRoomMapDeltaMaxCells = 200;
+
+/**
+ * Creates missing Tiles/Objects strings at map size so cell splices are safe.
+ * Existing layers of the wrong size are left untouched rather than wiped.
+ * @param {ServerChatRoomMapData} mapData
+ * @returns {boolean} false when an existing layer has an unexpected size
+ */
+function ChatRoomMapEnsureLayerStrings(mapData) {
+	const empty = String.fromCharCode(ChatRoomMapEmptyId).repeat(ChatRoomMapSize);
+	if (mapData.Tiles == null) mapData.Tiles = empty;
+	if (mapData.Objects == null) mapData.Objects = empty;
+	return (typeof mapData.Tiles === "string") && (mapData.Tiles.length === ChatRoomMapSize)
+		&& (typeof mapData.Objects === "string") && (mapData.Objects.length === ChatRoomMapSize);
+}
+
+/**
+ * Validates one cell of a {@link ServerChatRoomMapUpdateRequest} before anything is applied.
+ * @param {ServerChatRoomMapCellDelta} cell
+ * @returns {boolean}
+ */
+function ChatRoomMapCellIsValid(cell) {
+	return (cell != null) && (typeof cell === "object")
+		&& Number.isInteger(cell.Index) && (cell.Index >= 0) && (cell.Index < ChatRoomMapSize)
+		&& ((cell.Tile === undefined) || Number.isInteger(cell.Tile))
+		&& ((cell.Object === undefined) || Number.isInteger(cell.Object))
+		&& (!("CellData" in cell) || (cell.CellData == null) || (typeof cell.CellData === "object"));
+}
+
+/**
+ * Replaces one character in a map layer string by cell index.
+ * @param {string} str
+ * @param {number} index
+ * @param {number} id
+ * @returns {string}
+ */
+function ChatRoomMapSetStringCell(str, index, id) {
+	return str.substring(0, index) + String.fromCharCode(id) + str.substring(index + 1);
+}
+
+/**
+ * Admin sparse (or full) room-map update. Patches in-memory MapData and broadcasts the same delta.
+ * Does not update the database.
+ * @param {ServerChatRoomMapUpdateRequest} data
+ * @param {ServerSocket} socket
+ */
+function ChatRoomMapUpdate(data, socket) {
+	if ((data == null) || (typeof data !== "object")) return;
+	const Acc = AccountGet(socket.id);
+	if ((Acc == null) || (Acc.ChatRoom == null) || (Acc.ChatRoom.Admin.indexOf(Acc.MemberNumber) < 0)) return;
+
+	// Full replace path (clear / paste / oversized edits)
+	if ((data.MapData != null) && (typeof data.MapData === "object")) {
+		Acc.ChatRoom.MapData = data.MapData;
+		IO.to("chatroom-" + Acc.ChatRoom.ID).emit("ChatRoomSyncMapUpdate", {
+			SourceMemberNumber: Acc.MemberNumber,
+			MapData: data.MapData,
+		});
+		return;
+	}
+
+	const cells = Array.isArray(data.Cells) ? data.Cells : [];
+	const hasCells = (cells.length > 0);
+	const hasFog = (typeof data.Fog === "boolean");
+	const hasEffects = (typeof data.Effects === "string");
+	const hasObjectSettings = ("ObjectSettings" in data);
+	if (!hasCells && !hasFog && !hasEffects && !hasObjectSettings) return;
+	if (cells.length > ChatRoomMapDeltaMaxCells) return;
+
+	// Validate everything before mutating, so a rejected delta never leaves a partial server map
+	if (!cells.every(ChatRoomMapCellIsValid)) return;
+	if (hasObjectSettings && (data.ObjectSettings != null) && (typeof data.ObjectSettings !== "string")) return;
+
+	if ((Acc.ChatRoom.MapData == null) || (typeof Acc.ChatRoom.MapData !== "object")) {
+		Acc.ChatRoom.MapData = { Type: "Always" };
+	}
+	const mapData = Acc.ChatRoom.MapData;
+	if (hasCells && !ChatRoomMapEnsureLayerStrings(mapData)) return;
+	if ((mapData.CellData == null) || (typeof mapData.CellData !== "object")) mapData.CellData = {};
+
+	if (hasCells) {
+		let tiles = /** @type {string} */ (mapData.Tiles);
+		let objects = /** @type {string} */ (mapData.Objects);
+		for (const cell of cells) {
+			if (cell.Tile !== undefined) tiles = ChatRoomMapSetStringCell(tiles, cell.Index, cell.Tile);
+			if (cell.Object !== undefined) objects = ChatRoomMapSetStringCell(objects, cell.Index, cell.Object);
+			if ("CellData" in cell) {
+				if (cell.CellData == null) delete mapData.CellData[cell.Index];
+				else mapData.CellData[cell.Index] = cell.CellData;
+			}
+		}
+		mapData.Tiles = tiles;
+		mapData.Objects = objects;
+	}
+
+	if (hasFog) {
+		if (data.Fog) mapData.Fog = true;
+		else delete mapData.Fog;
+	}
+	if (hasEffects) mapData.Effects = data.Effects;
+	if (hasObjectSettings) {
+		if ((data.ObjectSettings == null) || (data.ObjectSettings === "")) delete mapData.ObjectSettings;
+		else mapData.ObjectSettings = data.ObjectSettings;
+	}
+
+	/** @type {ServerChatRoomMapUpdateResponse} */
+	const sync = { SourceMemberNumber: Acc.MemberNumber };
+	if (hasCells) sync.Cells = cells;
+	if (hasFog) sync.Fog = data.Fog;
+	if (hasEffects) sync.Effects = data.Effects;
+	if (hasObjectSettings) sync.ObjectSettings = data.ObjectSettings;
+	IO.to("chatroom-" + Acc.ChatRoom.ID).emit("ChatRoomSyncMapUpdate", sync);
 }
 
 /**

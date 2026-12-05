@@ -265,6 +265,40 @@ interface ServerChatRoomMapData {
 	Fog?: boolean;
 	Tiles?: string;
 	Objects?: string;
+	/** Opaque to the server; written by the client map codec */
+	Effects?: string;
+	CellData?: Record<number, any>;
+	/** Opaque to the server; written by the client map codec */
+	ObjectSettings?: string;
+}
+
+/** One cell in a room-map admin delta ({@link ServerChatRoomMapUpdateRequest}). */
+interface ServerChatRoomMapCellDelta {
+	Index: number;
+	Tile?: number;
+	Object?: number;
+	Effects?: number[];
+	/** Object config for this cell; `null` clears */
+	CellData?: any | null;
+	/** Decoded object settings for this cell; `null` clears */
+	ObjectSettings?: any | null;
+}
+
+/**
+ * Sparse admin map edit. Prefer {@link Cells}; use {@link MapData} only for huge/clear/import replaces.
+ * Root {@link Effects} / {@link ObjectSettings} are full encoded strings so the server can keep joiner state without codecs.
+ */
+interface ServerChatRoomMapUpdateRequest {
+	Cells?: ServerChatRoomMapCellDelta[];
+	Fog?: boolean;
+	Effects?: string;
+	ObjectSettings?: string | null;
+	MapData?: ServerChatRoomMapData;
+}
+
+/** Server → clients broadcast of a map delta (or full replace). */
+interface ServerChatRoomMapUpdateResponse extends ServerChatRoomMapUpdateRequest {
+	SourceMemberNumber: number;
 }
 
 interface ServerChatRoomCustomData {
@@ -1073,6 +1107,7 @@ interface ServerToClientEvents {
 	ChatRoomSyncArousal: (data: ServerCharacterArousalResponse) => void;
 	ChatRoomSyncItem: (data: ServerChatRoomSyncItemResponse) => void;
 	ChatRoomSyncMapData: (data: ServerMapDataResponse) => void;
+	ChatRoomSyncMapUpdate: (data: ServerChatRoomMapUpdateResponse) => void;
 
 	ChatRoomUpdateResponse: (data: ServerChatRoomUpdateResponse) => void;
 
@@ -1108,6 +1143,7 @@ interface ClientToServerEvents {
 	ChatRoomCharacterArousalUpdate: (data: ServerCharacterArousalUpdate) => void;
 	ChatRoomCharacterItemUpdate: (data: ServerCharacterItemUpdate) => void;
 	ChatRoomCharacterMapDataUpdate: (data: ChatRoomMapData) => void;
+	ChatRoomMapUpdate: (data: ServerChatRoomMapUpdateRequest) => void;
 
 	ChatRoomAdmin: (data: ServerChatRoomAdminRequest) => void;
 	ChatRoomAllowItem: (data: ServerChatRoomAllowItemRequest) => void;
