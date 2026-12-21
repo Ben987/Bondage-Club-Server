@@ -117,7 +117,7 @@ var MailTransporter = NodeMailer.createTransport({
 	Port: 465,
 	secure: true,
 	auth: {
-		user: "donotreply@bondageprojects.com",
+		user: process.env.EMAIL_USERNAME,
 		pass: process.env.EMAIL_PASSWORD || ""
 	}
 });
