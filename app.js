@@ -2318,7 +2318,7 @@ function PasswordReset(data, socket) {
 
 				// Prepares the email to be sent
 				var mailOptions = {
-					from: "donotreply@bondageprojects.com",
+					from: process.env.EMAIL_FROM,
 					to: result[0].Email,
 					subject: "Bondage Club Password Reset",
 					html: EmailBody
