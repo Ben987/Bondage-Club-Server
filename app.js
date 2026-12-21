@@ -113,11 +113,11 @@ var DatabaseName = process.env.DATABASE_NAME || "BondageClubDatabase";
 var PasswordResetProgress = [];
 var NodeMailer = require("nodemailer");
 var MailTransporter = NodeMailer.createTransport({
-	host: "mail.bondageprojects.com",
+	host: process.env.EMAIL_HOST,
 	Port: 465,
 	secure: true,
 	auth: {
-		user: "donotreply@bondageprojects.com",
+		user: process.env.EMAIL_USERNAME,
 		pass: process.env.EMAIL_PASSWORD || ""
 	}
 });
@@ -2318,7 +2318,7 @@ function PasswordReset(data, socket) {
 
 				// Prepares the email to be sent
 				var mailOptions = {
-					from: "donotreply@bondageprojects.com",
+					from: process.env.EMAIL_FROM,
 					to: result[0].Email,
 					subject: "Bondage Club Password Reset",
 					html: EmailBody
